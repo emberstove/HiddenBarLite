@@ -1,11 +1,16 @@
 <div align="center">
-  <img src="docs/icon.svg" width="128" height="128" alt="HiddenBarLite 图标">
+  <img src="docs/icon.svg" width="128" height="128" alt="HiddenBarLite 图标 / icon">
   <h1>HiddenBarLite</h1>
-  <p>极简、低内存的 macOS 菜单栏图标隐藏工具（Hidden Bar 核心功能复刻）</p>
-  <p>纯 Objective-C + AppKit · 单文件源码 · 常驻约 13 MB · 无第三方依赖</p>
+  <p>极简、低内存的 macOS 菜单栏图标隐藏工具 · A minimal, low-memory macOS menu bar icon hider</p>
+  <p>纯 Objective-C + AppKit · 单文件源码 · 常驻约 13 MB · 无第三方依赖<br>Pure Objective-C + AppKit · Single-file source · ~13 MB resident · Zero dependencies</p>
+  <p><a href="#中文文档">中文</a> · <a href="#english-documentation">English</a></p>
 </div>
 
 ---
+
+<a id="中文文档"></a>
+
+# 中文文档
 
 ## 功能
 
@@ -164,5 +169,171 @@ HiddenBarLite/
 - 本项目与 Hidden Bar 原项目无隶属关系，仅复刻其核心交互。
 
 ## 许可证
+
+[MIT](LICENSE) © 2026 emberstove
+
+---
+
+<a id="english-documentation"></a>
+
+# English Documentation
+
+## Features
+
+- **One-click collapse / expand**: Left-click the arrow `‹` / `›` in the menu bar to push every icon to the left of the arrow off-screen; click again to restore them.
+- **⌘-Drag to organize**: The hidden area is everything to the left of the arrow. Hold `⌘` and drag any icon to the left of the arrow to hide it, or to the right to keep it visible.
+- **Drag while collapsed**: Even when collapsed, you can ⌘-drag icons on the right — the app automatically expands to make room and the icon stays in the hidden area.
+- **Auto-collapse on pointer leave**: Enabled by default. After expanding, icons hide automatically 5 seconds after the pointer leaves the menu bar (no settings needed).
+- **Native drag animation**: During reordering, the arrow follows the system status item's native ease-out animation with only very light exponential smoothing — no overshoot, no bounce.
+- **Tiny footprint**: Clean launch `phys_footprint` ≈ **13 MB**; 1 Hz fallback sync while collapsed, 4 Hz timing while expanded; high-frequency tracking only runs while the mouse button is held.
+- **Launch at login + crash auto-restart**: Managed by a user-level LaunchAgent; starts at login and is automatically relaunched after an abnormal exit.
+- **Minimal UI**: No context menu, no quit item; icon order is remembered by the system (`autosaveName` + app preferences).
+- **Single instance**: Repeated launches never create a second arrow.
+
+## Usage
+
+1. After launch, an arrow appears in the menu bar: `‹` means currently collapsed, `›` means currently expanded.
+2. **Left-click the arrow**: expand / collapse the hidden area.
+3. **Hold `⌘` and drag menu bar icons**:
+   - Drop to the **left** of the arrow → enters the hidden area, invisible when collapsed;
+   - Drop to the **right** of the arrow → stays visible.
+4. Leave it alone after expanding: it auto-collapses **5 seconds** after the pointer leaves the menu bar.
+
+> The arrow has no context menu and the app provides no "Quit" item — this is intentional: it stays resident.
+> To stop it completely, use the uninstall script below.
+
+## Installation
+
+### Option A: Use the prebuilt app (recommended)
+
+```bash
+# After extracting, place HiddenBarLite.app in ~/Applications
+mkdir -p ~/Applications
+cp -R HiddenBarLite.app ~/Applications/
+
+# Register launch-at-login and start it in the current session
+./install_autostart.sh
+```
+
+`install_autostart.sh` will:
+
+1. Copy `HiddenBarLite.app` to `~/Applications/HiddenBarLite.app`;
+2. Write `~/Library/LaunchAgents/com.jing.hbl.lite.plist` (`RunAtLoad` + `KeepAlive`);
+3. Start it immediately via `launchctl bootstrap`.
+
+An archive downloaded from the web may carry a quarantine attribute. If macOS refuses to verify the developer, right-click the app in Finder → "Open", or run:
+
+```bash
+xattr -dr com.apple.quarantine ~/Applications/HiddenBarLite.app
+```
+
+### Option B: Build from source
+
+Requires macOS 11 or newer and Xcode Command Line Tools (providing `clang` and the system frameworks).
+
+```bash
+./build.sh
+./install_autostart.sh
+```
+
+## Uninstall
+
+```bash
+# Remove launch-at-login and quit the process (keep the app under ~/Applications)
+./uninstall_autostart.sh
+
+# Also delete the installed app copy
+./uninstall_autostart.sh --remove-app
+```
+
+The manual equivalent is:
+
+```bash
+launchctl bootout gui/$(id -u)/com.jing.hbl.lite 2>/dev/null
+rm -f ~/Library/LaunchAgents/com.jing.hbl.lite.plist
+pkill -x HiddenBarLite
+rm -rf ~/Applications/HiddenBarLite.app
+```
+
+## Implementation
+
+### Single status item + custom-drawn overlay
+
+- Only one real status item is created (`autosaveName = HBL.Lite.Toggle`); it draws nothing itself and serves purely as the "divider + arrow slot".
+- Slot width **32 pt** = 16 pt system minimum icon slot (zero content length) + 16 pt extra width (8 pt on each side, matching the system default margin), so the padding around the arrow matches other system icons.
+- Expanded: status item length `16`, window 32 pt. Collapsed: length set to `10000` (the system clamps it to roughly 5016 pt), with its right edge fixed in place while every icon on the left is pushed off-screen.
+- The arrow is drawn by a borderless, non-activating `HBLOverlayPanel` at `NSStatusWindowLevel + 1`, which also receives mouse events; its color automatically follows the menu bar's light / dark appearance (white / black).
+- Why not use two status items ("divider" + "arrow"): when two status items sit adjacent, the system allows ⌘-dragging an icon into the gap between them — visually right next to the arrow yet still in the visible zone, so it would not be hidden. Now the boundary *is* the arrow: anything to its left is always hidden.
+
+### Auto-expand when dragging in the collapsed state
+
+In the collapsed state the status item window is stretched to ~5000 pt, and the system's position-based ordering drags it along with the mouse, making the arrow follow. When it detects "left button held + pointer inside the menu bar + passive displacement of the status item window", it automatically expands the hidden area, returning the item to its 32 pt slot for normal ordering; dropping the icon to the left of the arrow then places it in the hidden area.
+
+### Slide-follow
+
+The system already applies a native animation to the host window when reordering status items (ease-out, ~0.45–0.5 s). During a drag the app reads the status item host window's live position at 1/120 s (`CGWindowListCopyWindowInfo`, geometry only — no screen-recording permission required), then uses a 22 ms first-order low-pass filter to smooth the 60 Hz integer-point steps into continuous motion; no tracking timer runs while idle.
+
+### Residency and launch-at-login
+
+- Login task: `~/Library/LaunchAgents/com.jing.hbl.lite.plist`
+  - `RunAtLoad = true`: start automatically at login;
+  - `KeepAlive { SuccessfulExit = false }`: relaunch after a crash or kill;
+  - `ThrottleInterval = 5`: avoid rapid restart loops.
+- `SMAppService` is not used: its background tasks require a proper signature, and this project is ad-hoc signed — in testing it was rejected by launchd for code-signing reasons.
+- Single instance: `main()` first calls `flock(LOCK_EX | LOCK_NB)` on a lock file in the temp directory, combined with `LSMultipleInstancesProhibited`.
+
+### Resource usage
+
+| Item | Value / Strategy |
+| --- | --- |
+| Clean launch `phys_footprint` | ~13 MB (peak 13 MB) |
+| Main memory breakdown | AppKit framework baseline ~8 MB; the app itself has just 1 status item + 1 overlay window + 1 drawing view |
+| Idle timers | 1 Hz collapsed (fallback geometry sync only), 4 Hz expanded (5 s auto-collapse timing), both with `tolerance` so the system can coalesce wakeups |
+| Drag tracking | 120 Hz, only while the mouse button is held, auto-destroyed 0.35 s after things settle |
+| Sleep / wake | Listens for system wake notifications to re-sync the overlay and run a layout self-check |
+| Permissions | Requests no Accessibility / Screen Recording / Network permissions |
+
+## Preferences (optional)
+
+Preferences are stored in `~/Library/Preferences/com.jing.hbl.lite.plist`; no manual editing is needed for normal use:
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `NSStatusItem Preferred Position HBL.Lite.Toggle` | System-managed | Arrow position in the menu bar (maintained automatically by system drag ordering) |
+| `expanded` | `false` | Last expanded / collapsed state (auto-persisted) |
+| `arrowStyle` | `0` | Arrow style: `0` original thick arrow (default), `1` hairline thin arrow, `2` double guillemet `«`, `3` pointed angle |
+
+Example of changing the arrow style:
+
+```bash
+defaults write com.jing.hbl.lite arrowStyle -int 1
+kill -9 $(pgrep -x HiddenBarLite)   # the login task relaunches it automatically; new style takes effect immediately
+```
+
+## Directory structure
+
+```
+HiddenBarLite/
+├── main.m                    # Full application source (pure Objective-C + AppKit, single file)
+├── make_icon.m               # Vector icon drawing source (build.sh generates AppIcon.icns on first build)
+├── Info.plist                # App metadata (LSUIElement, single instance, version, etc.)
+├── build.sh                  # Compile (-Os -flto -dead_strip) + generate icon + package .app + ad-hoc sign
+├── install_autostart.sh      # Install to ~/Applications and register launch-at-login
+├── uninstall_autostart.sh    # Remove launch-at-login / uninstall the app
+├── docs/icon.svg             # Vector icon used by the README
+├── README.md
+├── LICENSE                   # MIT
+└── .gitignore                # Ignore build artifacts (*.app, *.zip, generated AppIcon.icns, etc.)
+```
+
+Build artifacts — `HiddenBarLite.app`, `HiddenBarLite-*.zip`, and the generated `AppIcon.icns` — are not tracked; `./build.sh` regenerates the icon from `make_icon.m` and builds the app when needed.
+
+## Compatibility
+
+- macOS 11 Big Sur or newer (Apple Silicon and Intel, built for the current machine's architecture).
+- Menu bar icon ordering is managed by the system (Control Center / WindowServer); if a third-party status item temporarily disappears or changes position after reordering, restarting that app or its status item host usually restores it.
+- This project is not affiliated with the original Hidden Bar project; it only replicates its core interactions.
+
+## License
 
 [MIT](LICENSE) © 2026 emberstove
