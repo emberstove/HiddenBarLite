@@ -6,3 +6,9 @@
 *.zip
 .iconwork/
 build/
+
+# Generated icon assets (rebuilt by ./build.sh from make_icon.m)
+AppIcon.icns
+AppIcon.iconset/
+preview_1024*.png
+docs/icon.png

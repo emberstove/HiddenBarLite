@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/icon.png" width="128" height="128" alt="HiddenBarLite 图标">
+  <img src="docs/icon.svg" width="128" height="128" alt="HiddenBarLite 图标">
   <h1>HiddenBarLite</h1>
   <p>极简、低内存的 macOS 菜单栏图标隐藏工具（Hidden Bar 核心功能复刻）</p>
   <p>纯 Objective-C + AppKit · 单文件源码 · 常驻约 13 MB · 无第三方依赖</p>
@@ -144,19 +144,18 @@ kill -9 $(pgrep -x HiddenBarLite)   # 登录任务会自动拉起，新样式随
 ```
 HiddenBarLite/
 ├── main.m                    # 全部应用源码（纯 Objective-C + AppKit，单文件）
-├── make_icon.m               # 应用图标矢量绘制源码（生成 AppIcon.icns）
-├── AppIcon.icns              # 构建时复制的图标资源
+├── make_icon.m               # 应用图标矢量绘制源码（build.sh 首次构建时自动生成 AppIcon.icns）
 ├── Info.plist                # 应用信息（LSUIElement、单实例、版本等）
-├── build.sh                  # 编译（-Os -flto -dead_strip）+ 打包 .app + ad-hoc 签名
+├── build.sh                  # 编译（-Os -flto -dead_strip）+ 生成图标 + 打包 .app + ad-hoc 签名
 ├── install_autostart.sh      # 安装到 ~/Applications 并注册登录自启
 ├── uninstall_autostart.sh    # 移除登录自启 / 卸载应用
-├── docs/icon.png             # README 用图标预览
+├── docs/icon.svg             # README 用矢量图标
 ├── README.md
 ├── LICENSE                   # MIT
-└── .gitignore                # 忽略构建产物（*.app、*.zip 等）
+└── .gitignore                # 忽略构建产物（*.app、*.zip、生成的 AppIcon.icns 等）
 ```
 
-构建产物 `HiddenBarLite.app` 与 `HiddenBarLite-*.zip` 不纳入版本库，请通过 `./build.sh` 生成。
+构建产物 `HiddenBarLite.app`、`HiddenBarLite-*.zip` 以及生成的 `AppIcon.icns` 不纳入版本库；`./build.sh` 会在需要时自动从 `make_icon.m` 生成图标并完成构建。
 
 ## 兼容性
 

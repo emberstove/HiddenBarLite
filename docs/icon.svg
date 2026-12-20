@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#3248DB"/>
+      <stop offset="0.5" stop-color="#1B2670"/>
+      <stop offset="1" stop-color="#0B1038"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.45" cy="0.48" r="0.55">
+      <stop offset="0" stop-color="#6B9EFF" stop-opacity="0.38"/>
+      <stop offset="0.6" stop-color="#6B9EFF" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#6B9EFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="chev" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DAE6FF"/>
+    </linearGradient>
+    <linearGradient id="dot1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="1" stop-color="#D1E3FF" stop-opacity="0.98"/>
+    </linearGradient>
+    <linearGradient id="dot2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.68"/>
+      <stop offset="1" stop-color="#D1E3FF" stop-opacity="0.68"/>
+    </linearGradient>
+    <linearGradient id="dot3" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.40"/>
+      <stop offset="1" stop-color="#D1E3FF" stop-opacity="0.40"/>
+    </linearGradient>
+  </defs>
+  <rect x="25" y="25" width="206" height="206" rx="56" fill="url(#bg)"/>
+  <rect x="25" y="25" width="206" height="206" rx="56" fill="url(#glow)"/>
+  <rect x="26.5" y="26.5" width="203" height="203" rx="54.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="2.5"/>
+  <path d="M119 86 L82 128 L119 170" fill="none" stroke="url(#chev)" stroke-width="19" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="139" y="112" width="17" height="17" rx="6" fill="url(#dot1)"/>
+  <rect x="165" y="116" width="15" height="15" rx="5.5" fill="url(#dot2)"/>
+  <rect x="188" y="119" width="13" height="13" rx="5" fill="url(#dot3)"/>
+</svg>
