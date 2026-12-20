@@ -1,0 +1,8 @@
+# macOS
+.DS_Store
+
+# Build output (rebuild with ./build.sh)
+*.app/
+*.zip
+.iconwork/
+build/
