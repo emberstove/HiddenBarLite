@@ -26,6 +26,10 @@
 // 登录自启由 ~/Library/LaunchAgents/com.jing.hbl.lite.plist 负责（RunAtLoad 登录自启；KeepAlive 非零退出自动拉起），
 // 应用常驻、不在菜单里提供退出；右键点击箭头不再有任何反应，只保留左键单击切换。
 // v1.15：清理全部调试代码与未使用的偏好字段；定时器加入 tolerance 允许系统合并唤醒以省电。
+// v1.16：失联图标巡检 —— 获辅助功能权限时，约每 20 秒在后台只读遍历其他 App 的 AXExtrasMenuBar，
+// 若有状态项落在屏幕底部角落 / 完全出屏（被系统「停放」，本工具拉不回来），箭头改画成系统橙色告警，
+// 悬停提示列出这些 App（偏好 patrolWarn 默认 YES；不给权限则跳过巡检并在提示里说明）。
+// 登录自启改为经 /usr/bin/open -g -W 拉起，避免直接 exec 让系统把状态栏图标登记为「停放」。
 // 排列顺序由系统记住（autosaveName + 应用偏好），重启后保持。
 
 #import <Cocoa/Cocoa.h>
