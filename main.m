@@ -29,6 +29,7 @@
 // 排列顺序由系统记住（autosaveName + 应用偏好），重启后保持。
 
 #import <Cocoa/Cocoa.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <sys/file.h>
 
 static const CGFloat kHiddenLength = 10000.0;   // 收起态：anchor 拉长，把左侧图标顶出屏幕（系统上限 10000）
@@ -61,7 +62,7 @@ static NSString *const kToggleASN = @"HBL.Lite.Toggle";
 //   3 尖角 ‹   1.25pt 平头 + 尖角，不透明度 0.66（书名号 / 字形的尖锐感）
 //   9 原始粗 ‹ 同 0 号（旧版回退别名）
 // 全部按 pointLeft 方向定义，向右时以 x = 16 - x 镜像；坐标位于 16×16 中心框内。
-static void HBLDrawArrow(BOOL pointLeft, NSInteger style) {
+static void HBLDrawArrow(BOOL pointLeft, NSInteger style, BOOL warning) {
     CGFloat width, alpha;
     NSLineCapStyle cap;
     NSLineJoinStyle join;
@@ -88,7 +89,9 @@ static void HBLDrawArrow(BOOL pointLeft, NSInteger style) {
             break;
     }
 
-    [[NSColor.labelColor colorWithAlphaComponent:alpha] setStroke];   // 随菜单栏明暗自动取白 / 黑
+    // 告警态（有 App 图标被系统停放到屏幕外）用系统橙，否则随菜单栏明暗自动取白 / 黑
+    if (warning) [[NSColor systemOrangeColor] setStroke];
+    else [[NSColor.labelColor colorWithAlphaComponent:alpha] setStroke];
     for (int i = 0; i < count; i++) {
         CGFloat apexX = pointLeft ? geo[i][0] : (16.0 - geo[i][0]);
         CGFloat tipX  = pointLeft ? geo[i][1] : (16.0 - geo[i][1]);
@@ -108,6 +111,7 @@ static void HBLDrawArrow(BOOL pointLeft, NSInteger style) {
 @interface HBLBadgeView : NSView
 @property (assign) BOOL pointLeft;
 @property (assign) NSInteger arrowStyle;
+@property (assign) BOOL warning;               // YES：有 App 图标被系统停放，箭头改橙色提示
 @property (copy) void (^clickHandler)(void);   // 左键单击 → 切换展开 / 收起
 @end
 @implementation HBLBadgeView
@@ -119,7 +123,7 @@ static void HBLDrawArrow(BOOL pointLeft, NSInteger style) {
     NSAffineTransform *t = [NSAffineTransform transform];
     [t translateXBy:(b.size.width - 16.0) / 2.0 yBy:(b.size.height - 16.0) / 2.0];
     [t concat];
-    HBLDrawArrow(self.pointLeft, self.arrowStyle);
+    HBLDrawArrow(self.pointLeft, self.arrowStyle, self.warning);
     [NSGraphicsContext restoreGraphicsState];
 }
 - (void)mouseDown:(NSEvent *)e {
@@ -171,6 +175,10 @@ typedef NS_ENUM(NSInteger, HBLLayoutCheck) {
 @property (assign, nonatomic) CFAbsoluteTime cgFailSince;     // 展开态下开始读不到宿主窗口的时刻（超时即交回普通路径）
 @property (assign, nonatomic) CFAbsoluteTime cgNextResolveTime; // 重新认宿主窗口的限频时间点
 @property (strong) NSTimer *tickTimer;
+@property (copy) NSArray<NSString *> *parkedNames;   // 被系统停放（图标移出菜单栏且拉不回来）的 App 名称
+@property (assign) CFAbsoluteTime lastPatrolTime;    // 上次巡检时刻（限频约 20s）
+@property (assign) BOOL patrolling;                  // 后台巡检进行中（防重入）
+@property (assign) BOOL axTrusted;                   // 是否已获辅助功能权限（否则读不到他人状态项）
 @end
 
 @implementation HBLAppDelegate
@@ -181,7 +189,13 @@ typedef NS_ENUM(NSInteger, HBLLayoutCheck) {
 
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    [ud registerDefaults:@{@"expanded": @NO, @"arrowStyle": @0}];
+    [ud registerDefaults:@{@"expanded": @NO, @"arrowStyle": @0, @"patrolWarn": @YES}];
+    self.axTrusted = AXIsProcessTrusted();
+    // 失联图标巡检需要辅助功能权限（只读）；首次无权限时弹一次系统授权引导
+    if ([ud boolForKey:@"patrolWarn"] && !AXIsProcessTrusted()) {
+        NSDictionary *opt = @{(__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES};
+        AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)opt);
+    }
     self.expanded = [ud boolForKey:@"expanded"];
 
     [self createStatusItem];
@@ -189,6 +203,11 @@ typedef NS_ENUM(NSInteger, HBLLayoutCheck) {
     [self setupMouseTracking];
     [self applyState];
     [self scheduleVerifyAfter:0.45];      // 启动后自检一次（同时覆盖"收起态启动"的情况）
+    // 启动后稍等布局稳定再巡检一次（首次巡检不必等 5 秒节流）
+    __weak typeof(self) ws0 = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [ws0 patrolParkedItems];
+    });
     [self startTimer];
     [NSNotificationCenter.defaultCenter addObserver:self
                                            selector:@selector(screenParametersChanged:)
@@ -264,8 +283,103 @@ typedef NS_ENUM(NSInteger, HBLLayoutCheck) {
         self.badgeView.pointLeft = pl;
         [self.badgeView setNeedsDisplay:YES];
     }
+    BOOL warn = self.parkedNames.count > 0 &&
+                [NSUserDefaults.standardUserDefaults boolForKey:@"patrolWarn"];
+    if (self.badgeView.warning != warn) {
+        self.badgeView.warning = warn;
+        [self.badgeView setNeedsDisplay:YES];
+    }
     NSString *tip = self.expanded ? @"点击收起左侧图标" : @"点击展开左侧被隐藏的图标";
+    if (!self.axTrusted && [NSUserDefaults.standardUserDefaults boolForKey:@"patrolWarn"]) {
+        tip = [tip stringByAppendingString:@"\n（授予「辅助功能」权限后可巡检是否有 App 图标被系统停放）"];
+    }
+    if (warn) {
+        tip = [tip stringByAppendingFormat:@"\n已检测到 %lu 个 App 图标被系统停放到屏幕外：%@\n重启这些 App 未必能恢复，需修复其启动方式或更换 Bundle ID",
+               (unsigned long)self.parkedNames.count,
+               [self.parkedNames componentsJoinedByString:@"、"]];
+    }
     if (![self.badgeView.toolTip isEqualToString:tip]) self.badgeView.toolTip = tip;
+}
+
+#pragma mark 失联图标巡检（他人状态项被系统停放到屏幕外角落，本工具拉不回来，只做告警）
+
+- (void)patrolParkedItems {
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - self.lastPatrolTime < 19.0 || self.patrolling) return;
+    self.lastPatrolTime = now;
+    self.axTrusted = AXIsProcessTrusted();
+    if (!self.axTrusted || ![NSUserDefaults.standardUserDefaults boolForKey:@"patrolWarn"]) {
+        if (self.parkedNames.count) { self.parkedNames = @[]; [self updateBadgeAppearance]; }
+        return;
+    }
+    // 只读巡检，后台线程执行（避免占用主线程拖慢箭头动画）：
+    // 遍历其他 App 的菜单栏附加项（AXExtrasMenuBar），状态项窗口的竖直中心应落在某块屏幕顶部的
+    // 菜单栏条带内；落在屏幕底部角落（如 7,955 / -1,955）或完全出屏的就是被系统「停放」的图标。
+    // 本应用收起态把自己的 anchor 拉长到屏幕左侧，但竖直方向仍贴着菜单栏（y≈4），不会误报。
+    // 注意：被停放的项不会出现在 CGWindowList 里，只能经辅助功能接口读到。
+    self.patrolling = YES;
+    pid_t me = getpid();
+    __weak typeof(self) ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        static const CGFloat kBarBand = 48.0;
+        CGDirectDisplayID ids[8]; uint32_t n = 0;
+        NSMutableArray<NSString *> *found = [NSMutableArray array];
+        if (CGGetActiveDisplayList(8, ids, &n) == kCGErrorSuccess && n > 0) {
+            CGRect bars[8];
+            for (uint32_t i = 0; i < n && i < 8; i++) {
+                CGRect b = CGDisplayBounds(ids[i]);   // AX/CG 坐标：原点在主屏左上角，y 向下
+                bars[i] = CGRectMake(b.origin.x, b.origin.y - 2.0, b.size.width, kBarBand);
+            }
+            for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+                if (app.processIdentifier == me || app.isTerminated) continue;
+                if (app.activationPolicy == NSApplicationActivationPolicyProhibited) continue;
+                NSString *bid = app.bundleIdentifier ?: @"";
+                if (bid.length == 0 || [bid hasPrefix:@"com.apple."]) continue;
+                AXUIElementRef ax = AXUIElementCreateApplication(app.processIdentifier);
+                if (!ax) continue;
+                AXUIElementSetMessagingTimeout(ax, 0.4);
+                CFTypeRef mb = NULL;
+                BOOL parked = NO;
+                if (AXUIElementCopyAttributeValue(ax, CFSTR("AXExtrasMenuBar"), &mb) == kAXErrorSuccess && mb) {
+                    CFTypeRef kidsRef = NULL;
+                    if (AXUIElementCopyAttributeValue((AXUIElementRef)mb, kAXChildrenAttribute, &kidsRef) == kAXErrorSuccess && kidsRef) {
+                        NSArray *kids = CFBridgingRelease(kidsRef);
+                        for (id k in kids) {
+                            CGPoint p = CGPointZero; CGSize s = CGSizeZero;
+                            CFTypeRef pv = NULL, sv = NULL;
+                            if (AXUIElementCopyAttributeValue((AXUIElementRef)k, kAXPositionAttribute, &pv) == kAXErrorSuccess && pv) {
+                                AXValueGetValue((AXValueRef)pv, kAXValueCGPointType, &p); CFRelease(pv);
+                            }
+                            if (AXUIElementCopyAttributeValue((AXUIElementRef)k, kAXSizeAttribute, &sv) == kAXErrorSuccess && sv) {
+                                AXValueGetValue((AXValueRef)sv, kAXValueCGSizeType, &s); CFRelease(sv);
+                            }
+                            if (s.width < 2.0 || s.height < 2.0) continue;   // 系统零尺寸占位项
+                            CGFloat cy = p.y + s.height / 2.0;
+                            BOOL onBar = NO;
+                            for (uint32_t i = 0; i < n && i < 8; i++) {
+                                if (cy >= CGRectGetMinY(bars[i]) && cy <= CGRectGetMaxY(bars[i])) { onBar = YES; break; }
+                            }
+                            if (!onBar) { parked = YES; break; }
+                        }
+                    } else if (kidsRef) CFRelease(kidsRef);
+                    CFRelease(mb);
+                }
+                CFRelease(ax);
+                if (parked) {
+                    NSString *name = app.localizedName ?: bid;
+                    if (name.length && ![found containsObject:name]) [found addObject:name];
+                }
+            }
+        }
+        NSArray<NSString *> *sorted = [found sortedArrayUsingSelector:@selector(localizedCompare:)];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ws.patrolling = NO;
+            if (![sorted isEqualToArray:ws.parkedNames]) {
+                ws.parkedNames = sorted;
+                [ws updateBadgeAppearance];
+            }
+        });
+    });
 }
 
 // 把箭头浮层贴到 anchor 窗口的【最右端 kArrowWidth pt】：
@@ -579,6 +693,7 @@ typedef NS_ENUM(NSInteger, HBLLayoutCheck) {
 - (void)screenParametersChanged:(NSNotification *)n {
     [self syncOverlay];
     [self scheduleVerifyAfter:0.5];
+    [self patrolParkedItems];
 }
 
 - (void)systemDidWake:(NSNotification *)n {
@@ -588,6 +703,7 @@ typedef NS_ENUM(NSInteger, HBLLayoutCheck) {
         [ws observeAnchorWindow];
         [ws syncOverlay];
         [ws scheduleVerifyAfter:0.5];
+        [ws patrolParkedItems];
     });
 }
 
@@ -736,6 +852,7 @@ typedef NS_ENUM(NSInteger, HBLLayoutCheck) {
 - (void)tick {
     [self observeAnchorWindow];
     [self syncOverlay];
+    if (CFAbsoluteTimeGetCurrent() - self.lastPatrolTime >= 20.0) [self patrolParkedItems];
     if (!self.expanded) return;
     // 指针还在菜单栏里 → 视为用户正在操作（点图标、⌘-拖拽等），不计时
     if ([self pointerInsideMenuBarZone]) {

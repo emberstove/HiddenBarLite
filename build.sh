@@ -22,6 +22,7 @@ clang -fobjc-arc -Os -flto -dead_strip \
       -mmacosx-version-min=11.0 \
       -arch "$ARCH" \
       -framework Cocoa \
+      -framework ApplicationServices \
       -o "$APP/Contents/MacOS/HiddenBarLite" main.m
 
 strip -x "$APP/Contents/MacOS/HiddenBarLite" 2>/dev/null || true
